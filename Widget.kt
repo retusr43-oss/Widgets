@@ -1,0 +1,184 @@
+package com.example.lessonwidget
+
+import android.app.Activity
+import android.app.AlarmManager
+import android.app.PendingIntent
+import android.appwidget.AppWidgetManager
+import android.appwidget.AppWidgetProvider
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.graphics.Typeface
+import android.os.Bundle
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.style.StyleSpan
+import android.view.View
+import android.widget.RemoteViews
+import android.widget.TextView
+import java.time.LocalDateTime
+import java.time.ZoneId
+
+class Lesson(val start: Int, val end: Int, val name: String, val room: String, val icon: String)
+
+private fun mins(s: String): Int { val p = s.split(":"); return p[0].toInt() * 60 + p[1].toInt() }
+private fun les(a: String, b: String, name: String, room: String, icon: String) =
+    Lesson(mins(a), mins(b), name, room, icon)
+
+// Расписание по дням недели: 1 = понедельник ... 5 = пятница.
+// Чтобы поменять кабинет или время, правь строки ниже.
+object Schedule {
+    private const val DE = "111"
+    private const val EN = "208а/211/212"
+    private const val GYM = "Большой зал"
+
+    val days: Map<Int, List<Lesson>> = mapOf(
+        1 to listOf(
+            les("08:00", "08:35", "Классный час", "207", "🏫"),
+            les("08:40", "09:15", "География", "104", "🌍"),
+            les("09:25", "10:00", "Русский язык", "210", "📖"),
+            les("10:10", "10:45", "Практикум по русскому", "210", "✏️"),
+            les("10:55", "11:30", "Биология", "212", "🧬"),
+            les("11:35", "12:10", "Худ. труд", "100", "🎨"),
+            les("12:15", "12:50", "Немецкий", DE, "🇩🇪"),
+            les("12:55", "13:30", "Немецкий", DE, "🇩🇪")
+        ),
+        2 to listOf(
+            les("08:00", "08:40", "Информатика и ИИ", "201", "💻"),
+            les("08:45", "09:25", "Физика", "301", "⚛️"),
+            les("09:35", "10:15", "Химия", "302/305", "🧪"),
+            les("10:30", "11:10", "Немецкий", DE, "🇩🇪"),
+            les("11:20", "12:00", "Физкультура", GYM, "🏀"),
+            les("12:15", "12:55", "Физкультура", GYM, "🏀"),
+            les("13:00", "13:40", "Алгебра", "207", "➗"),
+            les("13:45", "14:25", "Алгебра", "207", "➗")
+        ),
+        3 to listOf(
+            les("08:00", "08:40", "Алгебра", "207", "➗"),
+            les("08:45", "09:25", "Русская литература", "210", "📚"),
+            les("09:35", "10:15", "Русская литература", "210", "📚"),
+            les("10:30", "11:10", "Казахский язык и лит.", "304", "📝"),
+            les("11:25", "12:05", "Английский", EN, "🇬🇧"),
+            les("12:10", "12:50", "История Казахстана", "306", "🏛️"),
+            les("13:00", "13:40", "История Казахстана", "306", "🏛️")
+        ),
+        4 to listOf(
+            les("08:00", "08:40", "Физкультура", GYM, "🏀"),
+            les("08:45", "09:25", "Русский язык", "210", "📖"),
+            les("09:35", "10:15", "Всемирная история", "306", "🏛️"),
+            les("10:30", "11:10", "География", "104", "🌍"),
+            les("11:25", "12:05", "Физика", "301", "⚛️"),
+            les("12:10", "12:50", "Казахский язык и лит.", "304", "📝"),
+            les("13:00", "13:40", "Немецкий", DE, "🇩🇪"),
+            les("13:45", "14:25", "Личная безопасность", "304", "🦺")
+        ),
+        5 to listOf(
+            les("08:00", "08:40", "Биология", "212", "🧬"),
+            les("08:45", "09:25", "Английский", EN, "🇬🇧"),
+            les("09:35", "10:15", "Геометрия", "207", "📐"),
+            les("10:30", "11:10", "Геометрия", "207", "📐"),
+            les("11:25", "12:05", "Химия", "302/305", "🧪"),
+            les("12:10", "12:50", "Немецкий (грамматика)", DE, "🇩🇪"),
+            les("13:00", "13:40", "Казахский язык и лит.", "304", "📝")
+        )
+    )
+}
+
+private val WEEKDAY = mapOf(
+    1 to "В понедельник", 2 to "Во вторник", 3 to "В среду", 4 to "В четверг", 5 to "В пятницу"
+)
+
+private fun fmt(m: Int) = "${m / 60}:${"%02d".format(m % 60)}"
+private fun roomText(r: String) = if (r.any { it.isDigit() }) "каб. $r" else r
+
+private fun resolve(now: LocalDateTime): Pair<String, List<Lesson>> {
+    val nowMin = now.hour * 60 + now.minute
+    for (i in 0..7) {
+        val d = now.toLocalDate().plusDays(i.toLong())
+        val all = Schedule.days[d.dayOfWeek.value] ?: continue
+        val rest = if (i == 0) all.filter { it.end > nowMin } else all
+        if (rest.isEmpty()) continue
+        val label = when {
+            i == 0 && rest.first().start <= nowMin -> "Идёт сейчас"
+            i == 0 -> "Сегодня"
+            i == 1 -> "Завтра"
+            else -> WEEKDAY[d.dayOfWeek.value] ?: ""
+        }
+        return label to rest
+    }
+    return "" to emptyList()
+}
+
+class LessonWidget : AppWidgetProvider() {
+    companion object { const val TICK = "com.example.lessonwidget.TICK" }
+
+    override fun onUpdate(c: Context, mgr: AppWidgetManager, ids: IntArray) {
+        val rv = build(c)
+        for (id in ids) mgr.updateAppWidget(id, rv)
+        scheduleNext(c)
+    }
+
+    override fun onReceive(c: Context, i: Intent) {
+        super.onReceive(c, i)
+        if (i.action == TICK) {
+            val mgr = AppWidgetManager.getInstance(c)
+            onUpdate(c, mgr, mgr.getAppWidgetIds(ComponentName(c, LessonWidget::class.java)))
+        }
+    }
+
+    private fun build(c: Context): RemoteViews {
+        val rv = RemoteViews(c.packageName, R.layout.widget)
+        val (label, list) = resolve(LocalDateTime.now())
+        val ids = intArrayOf(R.id.n1, R.id.n2, R.id.n3)
+        if (list.isEmpty()) {
+            rv.setTextViewText(R.id.name, "Уроков нет")
+            for (v in ids) rv.setViewVisibility(v, View.GONE)
+            return rv
+        }
+        val cur = list.first()
+        rv.setTextViewText(R.id.icon, cur.icon)
+        rv.setTextViewText(R.id.name, cur.name)
+        rv.setTextViewText(R.id.room, roomText(cur.room))
+        rv.setTextViewText(R.id.time, "${fmt(cur.start)} – ${fmt(cur.end)}")
+        rv.setTextViewText(R.id.day, label)
+        val rest = list.drop(1).take(3)
+        for (k in ids.indices) {
+            if (k < rest.size) {
+                val l = rest[k]
+                val t = "${l.icon} ${l.name}\n${fmt(l.start)} · ${roomText(l.room)}"
+                val sp = SpannableStringBuilder(t)
+                sp.setSpan(StyleSpan(Typeface.BOLD), 0, t.indexOf('\n'), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                rv.setViewVisibility(ids[k], View.VISIBLE)
+                rv.setTextViewText(ids[k], sp)
+            } else rv.setViewVisibility(ids[k], View.GONE)
+        }
+        return rv
+    }
+
+    private fun scheduleNext(c: Context) {
+        val now = LocalDateTime.now()
+        val nowMin = now.hour * 60 + now.minute
+        val today = Schedule.days[now.dayOfWeek.value].orEmpty()
+        val next = today.flatMap { listOf(it.start, it.end) }.filter { it > nowMin }.minOrNull()
+        val base = now.toLocalDate().atStartOfDay()
+        val at = if (next != null) base.plusMinutes(next.toLong()) else base.plusDays(1).plusMinutes(1)
+        val ms = at.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        val pi = PendingIntent.getBroadcast(
+            c, 0, Intent(c, LessonWidget::class.java).setAction(TICK),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        (c.getSystemService(Context.ALARM_SERVICE) as AlarmManager)
+            .setAndAllowWhileIdle(AlarmManager.RTC, ms, pi)
+    }
+}
+
+class MainActivity : Activity() {
+    override fun onCreate(b: Bundle?) {
+        super.onCreate(b)
+        val t = TextView(this)
+        t.text = "Готово. Добавь виджет «Расписание»: долгое нажатие на главном экране → Виджеты."
+        t.textSize = 18f
+        t.setPadding(48, 96, 48, 48)
+        setContentView(t)
+    }
+}
